@@ -8,21 +8,29 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest
+@SpringBootTest(properties = "safetynet.data.file=target/test-data/data.json")
 class JsonDataRepositoryTest {
+
+    private static final Path TEST_DATA_FILE =
+            Path.of("target/test-data/data.json");
 
     @Autowired
     private JsonDataRepository repository;
 
     @BeforeEach
-    void setUp() {
-        // Recharge le JSON avant chaque test afin que les tests
-        // restent indépendants les uns des autres.
+    void setUp() throws IOException {
+
+        // Chaque test repart du data.json initial afin de rester indépendant
+        // et de ne jamais modifier le fichier de données utilisé par l'application.
+        Files.deleteIfExists(TEST_DATA_FILE);
         repository.loadData();
     }
 
@@ -36,6 +44,29 @@ class JsonDataRepositoryTest {
         assertFalse(repository.getPersons().isEmpty());
         assertFalse(repository.getFirestations().isEmpty());
         assertFalse(repository.getMedicalRecords().isEmpty());
+    }
+
+    @Test
+    void addPersonShouldPersistDataAfterReload() {
+
+        Person person = createPerson();
+
+        repository.addPerson(person);
+
+        // Recharge les données depuis le fichier persistant.
+        repository.loadData();
+
+        assertTrue(
+                repository.getPersons()
+                        .stream()
+                        .anyMatch(existing ->
+                                existing.getFirstName()
+                                        .equals("Jonathan")
+                                        &&
+                                        existing.getLastName()
+                                                .equals("Test")
+                        )
+        );
     }
 
     @Test
