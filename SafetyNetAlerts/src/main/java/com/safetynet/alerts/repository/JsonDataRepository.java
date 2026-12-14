@@ -7,11 +7,15 @@ import com.safetynet.alerts.model.SafetyNetData;
 import jakarta.annotation.PostConstruct;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
@@ -22,34 +26,109 @@ public class JsonDataRepository implements DataRepository {
             LogManager.getLogger(JsonDataRepository.class);
 
     private final JsonMapper jsonMapper;
+    private final Path dataFile;
 
     private SafetyNetData data;
 
-    public JsonDataRepository(JsonMapper jsonMapper) {
+    public JsonDataRepository(
+            JsonMapper jsonMapper,
+            @Value("${safetynet.data.file:src/main/resources/data.json}")
+            String dataFilePath
+    ) {
         this.jsonMapper = jsonMapper;
+        this.dataFile = Path.of(dataFilePath);
     }
 
     @PostConstruct
     public void loadData() {
+
         try {
-            ClassPathResource resource =
-                    new ClassPathResource("data.json");
+
+            if (Files.notExists(dataFile)) {
+                initializeDataFile();
+            }
 
             data = jsonMapper.readValue(
-                    resource.getInputStream(),
+                    dataFile.toFile(),
                     SafetyNetData.class
             );
 
-            logger.info("SafetyNet data loaded successfully");
+            logger.info(
+                    "SafetyNet data loaded successfully from {}",
+                    dataFile.toAbsolutePath()
+            );
 
         } catch (IOException exception) {
+
             logger.error(
-                    "Unable to load SafetyNet data",
+                    "Unable to load SafetyNet data from {}",
+                    dataFile.toAbsolutePath(),
                     exception
             );
 
             throw new IllegalStateException(
-                    "Unable to load data.json",
+                    "Unable to load SafetyNet data",
+                    exception
+            );
+        }
+    }
+
+    private void initializeDataFile() throws IOException {
+
+        Path parent = dataFile.getParent();
+
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+
+        ClassPathResource resource =
+                new ClassPathResource("data.json");
+
+        try (InputStream inputStream =
+                     resource.getInputStream()) {
+
+            Files.copy(
+                    inputStream,
+                    dataFile
+            );
+        }
+
+        logger.info(
+                "Persistent SafetyNet data file initialized at {}",
+                dataFile.toAbsolutePath()
+        );
+    }
+
+    private void saveData() {
+
+        try {
+
+            Path parent = dataFile.getParent();
+
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+
+            jsonMapper.writeValue(
+                    dataFile.toFile(),
+                    data
+            );
+
+            logger.debug(
+                    "SafetyNet data persisted successfully to {}",
+                    dataFile.toAbsolutePath()
+            );
+
+        } catch (IOException exception) {
+
+            logger.error(
+                    "Unable to persist SafetyNet data to {}",
+                    dataFile.toAbsolutePath(),
+                    exception
+            );
+
+            throw new IllegalStateException(
+                    "Unable to persist SafetyNet data",
                     exception
             );
         }
@@ -72,33 +151,44 @@ public class JsonDataRepository implements DataRepository {
 
     @Override
     public Person addPerson(Person person) {
+
         data.getPersons().add(person);
+        saveData();
+
         return person;
     }
 
     @Override
     public Optional<Person> updatePerson(Person updatedPerson) {
 
-        return data.getPersons()
-                .stream()
-                .filter(person ->
-                        person.getFirstName()
-                                .equalsIgnoreCase(updatedPerson.getFirstName())
-                                &&
-                                person.getLastName()
-                                        .equalsIgnoreCase(updatedPerson.getLastName())
-                )
-                .findFirst()
-                .map(person -> {
+        Optional<Person> personToUpdate =
+                data.getPersons()
+                        .stream()
+                        .filter(person ->
+                                person.getFirstName()
+                                        .equalsIgnoreCase(
+                                                updatedPerson.getFirstName()
+                                        )
+                                        &&
+                                        person.getLastName()
+                                                .equalsIgnoreCase(
+                                                        updatedPerson.getLastName()
+                                                )
+                        )
+                        .findFirst();
 
-                    person.setAddress(updatedPerson.getAddress());
-                    person.setCity(updatedPerson.getCity());
-                    person.setZip(updatedPerson.getZip());
-                    person.setPhone(updatedPerson.getPhone());
-                    person.setEmail(updatedPerson.getEmail());
+        personToUpdate.ifPresent(person -> {
 
-                    return person;
-                });
+            person.setAddress(updatedPerson.getAddress());
+            person.setCity(updatedPerson.getCity());
+            person.setZip(updatedPerson.getZip());
+            person.setPhone(updatedPerson.getPhone());
+            person.setEmail(updatedPerson.getEmail());
+
+            saveData();
+        });
+
+        return personToUpdate;
     }
 
     @Override
@@ -107,17 +197,29 @@ public class JsonDataRepository implements DataRepository {
             String lastName
     ) {
 
-        return data.getPersons()
-                .removeIf(person ->
-                        person.getFirstName().equalsIgnoreCase(firstName)
-                                &&
-                                person.getLastName().equalsIgnoreCase(lastName)
-                );
+        boolean deleted =
+                data.getPersons()
+                        .removeIf(person ->
+                                person.getFirstName()
+                                        .equalsIgnoreCase(firstName)
+                                        &&
+                                        person.getLastName()
+                                                .equalsIgnoreCase(lastName)
+                        );
+
+        if (deleted) {
+            saveData();
+        }
+
+        return deleted;
     }
 
     @Override
     public FireStation addFireStation(FireStation fireStation) {
+
         data.getFirestations().add(fireStation);
+        saveData();
+
         return fireStation;
     }
 
@@ -126,33 +228,44 @@ public class JsonDataRepository implements DataRepository {
             FireStation updatedFireStation
     ) {
 
-        return data.getFirestations()
-                .stream()
-                .filter(fireStation ->
-                        fireStation.getAddress()
-                                .equalsIgnoreCase(
-                                        updatedFireStation.getAddress()
-                                )
-                )
-                .findFirst()
-                .map(fireStation -> {
+        Optional<FireStation> fireStationToUpdate =
+                data.getFirestations()
+                        .stream()
+                        .filter(fireStation ->
+                                fireStation.getAddress()
+                                        .equalsIgnoreCase(
+                                                updatedFireStation.getAddress()
+                                        )
+                        )
+                        .findFirst();
 
-                    fireStation.setStation(
-                            updatedFireStation.getStation()
-                    );
+        fireStationToUpdate.ifPresent(fireStation -> {
 
-                    return fireStation;
-                });
+            fireStation.setStation(
+                    updatedFireStation.getStation()
+            );
+
+            saveData();
+        });
+
+        return fireStationToUpdate;
     }
 
     @Override
     public boolean deleteFireStationByAddress(String address) {
 
-        return data.getFirestations()
-                .removeIf(fireStation ->
-                        fireStation.getAddress()
-                                .equalsIgnoreCase(address)
-                );
+        boolean deleted =
+                data.getFirestations()
+                        .removeIf(fireStation ->
+                                fireStation.getAddress()
+                                        .equalsIgnoreCase(address)
+                        );
+
+        if (deleted) {
+            saveData();
+        }
+
+        return deleted;
     }
 
     @Override
@@ -160,18 +273,28 @@ public class JsonDataRepository implements DataRepository {
             String stationNumber
     ) {
 
-        return data.getFirestations()
-                .removeIf(fireStation ->
-                        fireStation.getStation()
-                                .equals(stationNumber)
-                );
+        boolean deleted =
+                data.getFirestations()
+                        .removeIf(fireStation ->
+                                fireStation.getStation()
+                                        .equals(stationNumber)
+                        );
+
+        if (deleted) {
+            saveData();
+        }
+
+        return deleted;
     }
 
     @Override
     public MedicalRecord addMedicalRecord(
             MedicalRecord medicalRecord
     ) {
+
         data.getMedicalrecords().add(medicalRecord);
+        saveData();
+
         return medicalRecord;
     }
 
@@ -180,36 +303,40 @@ public class JsonDataRepository implements DataRepository {
             MedicalRecord updatedMedicalRecord
     ) {
 
-        return data.getMedicalrecords()
-                .stream()
-                .filter(record ->
-                        record.getFirstName()
-                                .equalsIgnoreCase(
-                                        updatedMedicalRecord.getFirstName()
-                                )
-                                &&
-                                record.getLastName()
+        Optional<MedicalRecord> recordToUpdate =
+                data.getMedicalrecords()
+                        .stream()
+                        .filter(record ->
+                                record.getFirstName()
                                         .equalsIgnoreCase(
-                                                updatedMedicalRecord.getLastName()
+                                                updatedMedicalRecord.getFirstName()
                                         )
-                )
-                .findFirst()
-                .map(record -> {
+                                        &&
+                                        record.getLastName()
+                                                .equalsIgnoreCase(
+                                                        updatedMedicalRecord.getLastName()
+                                                )
+                        )
+                        .findFirst();
 
-                    record.setBirthdate(
-                            updatedMedicalRecord.getBirthdate()
-                    );
+        recordToUpdate.ifPresent(record -> {
 
-                    record.setMedications(
-                            updatedMedicalRecord.getMedications()
-                    );
+            record.setBirthdate(
+                    updatedMedicalRecord.getBirthdate()
+            );
 
-                    record.setAllergies(
-                            updatedMedicalRecord.getAllergies()
-                    );
+            record.setMedications(
+                    updatedMedicalRecord.getMedications()
+            );
 
-                    return record;
-                });
+            record.setAllergies(
+                    updatedMedicalRecord.getAllergies()
+            );
+
+            saveData();
+        });
+
+        return recordToUpdate;
     }
 
     @Override
@@ -218,13 +345,20 @@ public class JsonDataRepository implements DataRepository {
             String lastName
     ) {
 
-        return data.getMedicalrecords()
-                .removeIf(record ->
-                        record.getFirstName()
-                                .equalsIgnoreCase(firstName)
-                                &&
-                                record.getLastName()
-                                        .equalsIgnoreCase(lastName)
-                );
+        boolean deleted =
+                data.getMedicalrecords()
+                        .removeIf(record ->
+                                record.getFirstName()
+                                        .equalsIgnoreCase(firstName)
+                                        &&
+                                        record.getLastName()
+                                                .equalsIgnoreCase(lastName)
+                        );
+
+        if (deleted) {
+            saveData();
+        }
+
+        return deleted;
     }
 }
