@@ -32,7 +32,7 @@ public class JsonDataRepository implements DataRepository {
 
     public JsonDataRepository(
             JsonMapper jsonMapper,
-            @Value("${safetynet.data.file:data/data.json}")
+            @Value("${safetynet.data.file:src/main/resources/data.json}")
             String dataFilePath
     ) {
         this.jsonMapper = jsonMapper;
